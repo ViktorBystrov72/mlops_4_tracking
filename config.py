@@ -5,9 +5,13 @@ config = {
         "test_size": 0.2,
     },
     "logistic_regression": {
+        "C": 1.0,
+        "penalty": "l2",
+        "solver": "lbfgs",
         "max_iter": 200,
     },
     "decision_tree": {
         "max_depth": 10,
-    }
+        "criterion": "gini",
+    },
 }

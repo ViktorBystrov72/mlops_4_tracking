@@ -1,0 +1,160 @@
+services:
+  apiserver:
+    command:
+      - apiserver
+    container_name: clearml-apiserver
+    image: clearml/server:latest
+    platform: linux/amd64
+    restart: unless-stopped
+    volumes:
+      - ./.clearml/logs:/var/log/clearml
+      - ./clearml-server/config:/opt/clearml/config
+      - ./.clearml/data/fileserver:/mnt/fileserver
+    depends_on:
+      - redis
+      - mongo
+      - elasticsearch
+      - fileserver
+    environment:
+      CLEARML_ELASTIC_SERVICE_HOST: elasticsearch
+      CLEARML_ELASTIC_SERVICE_PORT: 9200
+      CLEARML_MONGODB_SERVICE_HOST: mongo
+      CLEARML_MONGODB_SERVICE_PORT: 27017
+      CLEARML_REDIS_SERVICE_HOST: redis
+      CLEARML_REDIS_SERVICE_PORT: 6379
+      CLEARML_SERVER_DEPLOYMENT_TYPE: linux
+      CLEARML__apiserver__pre_populate__enabled: "true"
+      CLEARML__apiserver__pre_populate__zip_files: "/opt/clearml/db-pre-populate"
+      CLEARML__apiserver__pre_populate__artifacts_path: "/mnt/fileserver"
+      CLEARML__services__async_urls_delete__enabled: "true"
+      CLEARML__services__async_urls_delete__fileserver__url_prefixes: "[${CLEARML_FILES_HOST:-}]"
+      # API-ключи для SDK (дефолты ClearML OSS) — работают сразу, без ручной генерации в UI
+      CLEARML__SECURE__CREDENTIALS__TESTS__USER_KEY: "EGRTCO8JMSIGI6S39GTP43NFWXDQOW"
+      CLEARML__SECURE__CREDENTIALS__TESTS__USER_SECRET: "LPEJbGJ6bK4tujQcmrD3i1dbMBDdwUwelVa-LG0K0FFmY9bzH_H0Sw"
+      # Не отзывать API-ключи при включённом web login (admin/123456)
+      CLEARML__SECURE__CREDENTIALS__TESTS__REVOKE_IN_FIXED_MODE: "false"
+    ports:
+      - "8008:8008"
+    networks:
+      - backend
+      - frontend
+
+  elasticsearch:
+    networks:
+      - backend
+    container_name: clearml-elastic
+    environment:
+      bootstrap.memory_lock: "true"
+      cluster.name: clearml
+      cluster.routing.allocation.node_initial_primaries_recoveries: "500"
+      cluster.routing.allocation.disk.watermark.low: 500mb
+      cluster.routing.allocation.disk.watermark.high: 500mb
+      cluster.routing.allocation.disk.watermark.flood_stage: 500mb
+      discovery.type: "single-node"
+      http.compression_level: "7"
+      node.name: clearml
+      reindex.remote.whitelist: "'*.*'"
+      xpack.security.enabled: "false"
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+    image: elasticsearch:8.19.9
+    restart: unless-stopped
+    volumes:
+      - ./.clearml/data/elastic:/usr/share/elasticsearch/data
+
+  fileserver:
+    networks:
+      - backend
+      - frontend
+    command:
+      - fileserver
+    container_name: clearml-fileserver
+    image: clearml/server:latest
+    platform: linux/amd64
+    environment:
+      CLEARML__fileserver__delete__allow_batch: "true"
+    restart: unless-stopped
+    volumes:
+      - ./.clearml/logs:/var/log/clearml
+      - ./.clearml/data/fileserver:/mnt/fileserver
+      - ./clearml-server/config:/opt/clearml/config
+    ports:
+      - "8081:8081"
+
+  mongo:
+    networks:
+      - backend
+    container_name: clearml-mongo
+    image: mongo:8.0.15
+    restart: unless-stopped
+    command: --setParameter internalQueryMaxBlockingSortMemoryUsageBytes=196100200
+    volumes:
+      - ./.clearml/data/mongo/db:/data/db
+      - ./.clearml/data/mongo/configdb:/data/configdb
+
+  redis:
+    networks:
+      - backend
+    container_name: clearml-redis
+    image: redis:8.2.3
+    restart: unless-stopped
+    volumes:
+      - ./.clearml/data/redis:/data
+
+  webserver:
+    command:
+      - webserver
+    container_name: clearml-webserver
+    image: clearml/server:latest
+    platform: linux/amd64
+    restart: unless-stopped
+    depends_on:
+      - apiserver
+    ports:
+      - "8080:80"
+    networks:
+      - backend
+      - frontend
+
+  async_delete:
+    depends_on:
+      - apiserver
+      - redis
+      - mongo
+      - elasticsearch
+      - fileserver
+    container_name: clearml-async-delete
+    image: clearml/server:latest
+    platform: linux/amd64
+    networks:
+      - backend
+    restart: unless-stopped
+    environment:
+      CLEARML_ELASTIC_SERVICE_HOST: elasticsearch
+      CLEARML_ELASTIC_SERVICE_PORT: 9200
+      CLEARML_MONGODB_SERVICE_HOST: mongo
+      CLEARML_MONGODB_SERVICE_PORT: 27017
+      CLEARML_REDIS_SERVICE_HOST: redis
+      CLEARML_REDIS_SERVICE_PORT: 6379
+      PYTHONPATH: /opt/clearml/apiserver
+      CLEARML__services__async_urls_delete__fileserver__url_prefixes: "[${CLEARML_FILES_HOST:-}]"
+    entrypoint:
+      - python3
+      - -m
+      - jobs.async_urls_delete
+      - --fileserver-host
+      - http://fileserver:8081
+    volumes:
+      - ./.clearml/logs:/var/log/clearml
+      - ./clearml-server/config:/opt/clearml/config
+
+networks:
+  backend:
+    driver: bridge
+  frontend:
+    driver: bridge
