@@ -22,9 +22,15 @@ docker compose up -d
 
 UI: http://localhost:5000
 
+| Сервис | URL |
+|--------|-----|
+| Tracking Server + UI | http://localhost:5000 |
+| Inference: Logistic Regression | http://localhost:5001/invocations |
+| Inference: Decision Tree | http://localhost:5002/invocations |
+
 Данные сервера (SQLite + артефакты) хранятся в `mlflow-data/`.
 
-Сервер настроен с `--artifacts-destination`: артефакты загружаются через HTTP-прокси сервера, а не напрямую в файловую систему контейнера. Это нужно, когда скрипты запускаются локально, а MLflow — в Docker.
+Сервисы `serve-lr` и `serve-dt` стартуют вместе с compose. Скрипт `docker/wait-and-serve.sh` ждёт alias **`production`** в Registry, затем поднимает REST API для предсказаний.
 
 Остановка:
 
@@ -76,14 +82,97 @@ docker run --rm mlflow model2.py
 - **Artifacts** — confusion matrix (PNG + JSON), coefficients (для LR)
 - **Models** — сохранённая sklearn-модель (формат skops)
 
-> В MLflow 3.x `mlflow.sklearn.log_model(..., name="model")` пишет модель в секцию **Models**, а не в **Artifacts**. Это изменение UI/ API по сравнению с MLflow 2.x — на скриншотах модель нужно смотреть во вкладке Models run'а.
+## 5. Model Registry и inference
+
+При обучении модели автоматически регистрируются в **Model Registry** (параметр `registered_model_name`):
+
+| Скрипт | Имя в Registry |
+|--------|----------------|
+| `model1.py` | `digits-logistic-regression` |
+| `model2.py` | `digits-decision-tree` |
+
+UI: http://localhost:5000/#/models
+
+Каждый новый запуск создаёт **новую версию** модели (1, 2, 3…).
+
+### Выбор версии (alias `production`)
+
+`latest` — **максимальный номер версии**, не лучшая по метрикам.
+
+1. Откройте http://localhost:5000/#/models
+2. Выберите модель и нужную **версию** (сравните метрики в Experiments)
+3. Назначьте alias **`production`**
+4. Перезапустите inference-сервисы — подтянется версия с этим alias:
+
+```bash
+docker compose restart serve-lr serve-dt
+```
+
+Перезапуск обязателен: `mlflow models serve` загружает модель **при старте** контейнера.
+
+| Что нужно | URI |
+|-----------|-----|
+| Alias production | `models:/digits-logistic-regression@production` |
+| Конкретная версия | `models:/digits-logistic-regression/2` |
+| Latest (max номер) | `models:/digits-logistic-regression/latest` |
+
+### REST API (inference через Docker Compose)
+
+| Модель | Порт | URI |
+|--------|------|-----|
+| Logistic Regression | 5001 | `models:/digits-logistic-regression@production` |
+| Decision Tree | 5002 | `models:/digits-decision-tree@production` |
+
+Порядок действий:
+
+```bash
+docker compose up -d --build
+
+source venv/bin/activate
+python model1.py
+python model2.py
+```
+
+В UI назначьте alias **`production`**, затем:
+
+```bash
+docker compose restart serve-lr serve-dt
+```
+
+Запрос предсказания — Logistic Regression:
+
+```bash
+curl -X POST http://127.0.0.1:5001/invocations \
+  -H "Content-Type: application/json" \
+  -d '{"inputs": [[0.0, 0.0, 5.0, 13.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]]}'
+```
+
+Decision Tree — тот же JSON, порт **5002**:
+
+```bash
+curl -X POST http://127.0.0.1:5002/invocations \
+  -H "Content-Type: application/json" \
+  -d '{"inputs": [[0.0, 0.0, 5.0, 13.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]]}'
+```
+
+### Inference через `predict.py` (альтернатива, Python SDK)
+
+Локальный скрипт: загружает модель из Registry и делает предсказание на одном примере (без REST API).
+
+```bash
+python predict.py lr              # @production
+python predict.py dt --version 2  # или конкретная версия
+```
 
 ## Структура проекта
 
 ```
 .
-├── docker-compose.yml      # MLflow Tracking Server
-├── Dockerfile              # образ для запуска скриптов обучения
+├── docker-compose.yml      # MLflow Server + inference API
+├── docker/
+│   └── wait-and-serve.sh   # ждёт alias production, запускает mlflow models serve
+├── Dockerfile              # образ для скриптов обучения
+├── Dockerfile.serve        # образ для inference-сервисов
 ├── load_env.py             # загрузка .env
 ├── .env.example            # MLFLOW_TRACKING_URI
 ├── tracking.py             # общее логирование метрик
@@ -91,6 +180,7 @@ docker run --rm mlflow model2.py
 ├── data.py                 # загрузка и разбиение Digits
 ├── model1.py               # Logistic Regression + MLflow
 ├── model2.py               # Decision Tree + MLflow
+├── predict.py              # inference через Python SDK (альтернатива REST)
 ├── mlflow_images/          # скриншоты из MLflow UI
 │   ├── logregressions/
 │   └── decisiontree/
@@ -102,6 +192,9 @@ docker run --rm mlflow model2.py
 ```bash
 # Логи MLflow Server
 docker compose logs -f mlflow
+
+# Логи inference-сервисов
+docker compose logs -f serve-lr serve-dt
 
 # Полная очистка данных MLflow
 docker compose down

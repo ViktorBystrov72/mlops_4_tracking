@@ -1,0 +1,18 @@
+FROM python:3.12-slim
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY docker/wait-and-serve.sh /wait-and-serve.sh
+RUN chmod +x /wait-and-serve.sh
+
+ENV MLFLOW_TRACKING_URI=http://mlflow:5000
+
+ENTRYPOINT ["/wait-and-serve.sh"]

@@ -14,4 +14,8 @@ config = {
         "max_depth": 10,
         "criterion": "gini",
     },
+    "mlflow_registry": {
+        "logistic_regression": "digits-logistic-regression",
+        "decision_tree": "digits-decision-tree",
+    },
 }

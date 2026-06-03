@@ -13,3 +13,34 @@ services:
       --port 5000
       --backend-store-uri sqlite:////mlflow/mlflow.db
       --artifacts-destination file:////mlflow/artifacts
+
+  serve-lr:
+    build:
+      context: .
+      dockerfile: Dockerfile.serve
+    container_name: mlflow-serve-lr
+    restart: unless-stopped
+    depends_on:
+      - mlflow
+    ports:
+      - "5001:5001"
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      # alias из UI Model Registry; после смены: docker compose restart serve-lr
+      MODEL_ALIAS: production
+    command: ["digits-logistic-regression", "5001"]
+
+  serve-dt:
+    build:
+      context: .
+      dockerfile: Dockerfile.serve
+    container_name: mlflow-serve-dt
+    restart: unless-stopped
+    depends_on:
+      - mlflow
+    ports:
+      - "5002:5002"
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      MODEL_ALIAS: production
+    command: ["digits-decision-tree", "5002"]

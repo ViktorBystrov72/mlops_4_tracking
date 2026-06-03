@@ -65,5 +65,7 @@ if __name__ == "__main__":
         mlflow.sklearn.log_model(
             logistic_regression_model,
             name="model",
+            registered_model_name=config["mlflow_registry"]["logistic_regression"],
             serialization_format="skops",
+            input_example=data["x_test"][:1],
         )
